@@ -21,7 +21,7 @@ class Recorder(private val ctx: Context) {
     private val out = ByteArrayOutputStream()
     private var startedAt = 0L
 
-    fun start(): Boolean {
+    @Synchronized fun start(): Boolean {
         cancel()
         val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val r = runCatching {
@@ -57,7 +57,8 @@ class Recorder(private val ctx: Context) {
         }
     }
 
-    fun stopAndRead(): Pair<String, Int>? {
+    /** 与 start() 配对使用：两者在同一后台线程调用，避免 AudioRecord 初始化与 join/编码占用主线程。 */
+    @Synchronized fun stopAndRead(): Pair<String, Int>? {
         val r = rec ?: return null
         val dur = ((System.currentTimeMillis() - startedAt) / 1000.0).toInt().coerceIn(1, 60)
         running = false

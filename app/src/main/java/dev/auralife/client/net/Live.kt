@@ -74,7 +74,7 @@ object Live {
     }
 
     @Volatile var onState: ((Boolean) -> Unit)? = null
-    // 以下回调由 LiveService 订阅做通知
+    // onRotate / onNudge / onConnectFailed 由 LiveService 订阅做通知；onAzone 无订阅方，空间页靠 azoneSeq 感知
     @Volatile var onRotate: ((JSONObject) -> Unit)? = null
     @Volatile var onNudge: ((JSONObject) -> Unit)? = null
     @Volatile var onAzone: ((JSONObject) -> Unit)? = null
@@ -199,7 +199,7 @@ object Live {
 
     /**
      * App 回到前台：如果断线/退避/「连接失败」，立即重连一次；
-     * 之后仍按前台 1s→30s 常规退避自愈（无线重试，不放弃）。
+     * 之后仍按前台 1s→30s 常规退避自愈（无限重试，不放弃）。
      */
     fun onForeground() {
         appForeground = true

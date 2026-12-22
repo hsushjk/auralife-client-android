@@ -31,6 +31,17 @@ object SettingsApi {
 
     fun organs(api: AuraApi): JSONObject = api.call("api/organs")
 
+    fun organsSettings(api: AuraApi, org: String): JSONObject =
+        api.call("api/organs/settings?org=" + URLEncoder.encode(org, "UTF-8"))
+
+    fun saveOrganSettings(api: AuraApi, org: String, values: JSONObject): JSONObject =
+        api.call("api/organs/settings", JSONObject().put("org", org).put("values", values))
+
+    fun wishes(api: AuraApi): JSONObject = api.call("api/wishes")
+
+    /** 全量备份：POST api/backup，返回 zip 字节与 Content-Disposition 里的文件名。 */
+    fun backup(api: AuraApi): Pair<ByteArray, String?>? = api.postBytes("api/backup")
+
     fun memory(api: AuraApi): JSONObject = api.call("api/memory")
 
     fun diary(api: AuraApi): JSONObject = api.call("api/diary")
@@ -49,20 +60,6 @@ object SettingsApi {
         api.call("api/diary/run", JSONObject().put("visibility", visibility))
 
     fun diarySocialRun(api: AuraApi): JSONObject = api.call("api/diary/social-run", JSONObject(), "POST")
-
-    fun personas(api: AuraApi): JSONObject = api.call("api/personas")
-
-    fun personaDetail(api: AuraApi, id: String): JSONObject =
-        api.call("api/personas/detail?id=" + URLEncoder.encode(id, "UTF-8"))
-
-    fun personaSave(api: AuraApi, id: String, name: String, tags: String, body: String): JSONObject =
-        api.call(
-            "api/personas/save",
-            JSONObject().put("id", id).put("name", name).put("tags", tags).put("body", body),
-        )
-
-    fun personaDelete(api: AuraApi, id: String): JSONObject =
-        api.call("api/personas/delete", JSONObject().put("id", id))
 
     fun guests(api: AuraApi): JSONObject = api.call("api/guests")
 
@@ -99,12 +96,18 @@ object SettingsApi {
 
     fun avatarBytes(api: AuraApi): ByteArray? = api.fetchBytes("api/avatar")
 
+    // 背景图返回原始图片字节（2.0.0 与网页端同步）；无图时服务端回 {ok:false} JSON，用首字节区分
+    fun background(api: AuraApi): ByteArray? =
+        api.fetchBytes("api/background")?.takeIf { it.isNotEmpty() && it[0] != '{'.code.toByte() }
+
+    fun uploadBackground(api: AuraApi, body: JSONObject): JSONObject = api.call("api/background", body)
+
     // 返回 {ok, engine, mime, data(base64)}
     fun tts(api: AuraApi, text: String): JSONObject =
         api.call("api/voice/test", JSONObject().put("text", text))
 
     fun edgeInstalled(api: AuraApi): JSONObject = api.call("api/voice/edge")
 
-    // POST 安装 edge-tts，无 body
+    // POST 安装 edge-tts，空 JSON 体
     fun edgeInstall(api: AuraApi): JSONObject = api.call("api/voice/edge", JSONObject())
 }

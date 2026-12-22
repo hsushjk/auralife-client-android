@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.auralife.client.net.AuraApi
+import dev.auralife.client.net.SettingsApi
 import dev.auralife.client.net.decodeBytes
 
 enum class ThemeMode(val key: String, val label: String) {
@@ -40,28 +42,47 @@ object Backdrop {
     var bmp by mutableStateOf<Bitmap?>(null)
         private set
     @Volatile private var loading = false
+    @Volatile private var fetched = false
 
-    fun load(ctx: Context) {
-        if (bmp != null || loading) return
+    fun load(ctx: Context, api: AuraApi? = null) {
+        if (bmp != null || loading || fetched) return
         loading = true
         Thread {
             runCatching {
                 val f = java.io.File(ctx.filesDir, "backdrop.jpg")
-                val b = f.takeIf { it.exists() && it.length() > 0 }?.readBytes()?.let { decodeBytes(it, 1440) }
-                if (b != null) bmp = b
+                // 本地缓存先上屏（离线/未登录也能用）
+                val cached = f.takeIf { it.exists() && it.length() > 0 }?.readBytes()?.let { decodeBytes(it, 1440) }
+                if (cached != null) bmp = cached
+                // 服务端是权威来源（2.0.0 起与网页端同步）：有图落缓存并刷新，已清空则删缓存回兜底
+                if (api != null) {
+                    fetched = true
+                    val bytes = runCatching { SettingsApi.background(api) }.getOrNull()
+                    if (bytes != null) {
+                        val b = decodeBytes(bytes, 1440)
+                        if (b != null) {
+                            f.writeBytes(bytes)
+                            bmp = b
+                        }
+                    } else {
+                        f.delete()
+                        bmp = null
+                    }
+                }
             }
             loading = false
         }.apply { isDaemon = true }.start()
     }
 
-    fun reload(ctx: Context) {
-        clear()
-        load(ctx)
+    fun reload(ctx: Context, api: AuraApi? = null) {
+        clear(ctx)
+        load(ctx, api)
     }
 
-    fun clear() {
+    fun clear(ctx: Context) {
         bmp = null
         loading = false
+        fetched = false
+        runCatching { java.io.File(ctx.filesDir, "backdrop.jpg").delete() }
     }
 }
 

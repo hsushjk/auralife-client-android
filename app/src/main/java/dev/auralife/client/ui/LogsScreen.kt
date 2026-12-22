@@ -39,7 +39,7 @@ fun LogsScreen(api: AuraApi) {
     LaunchedEffect(tick) {
         err = null
         val r = runCatching { withContext(Dispatchers.IO) { SettingsApi.logs(api) } }
-        if (r.isSuccess) data = r.getOrNull() else err = r.exceptionOrNull()?.message ?: "拉不到日志"
+        if (r.isSuccess) data = r.getOrNull() else err = r.exceptionOrNull()?.message ?: "读不到日志"
     }
 
     val logs = data?.opt("logs") as? JSONArray ?: JSONArray()

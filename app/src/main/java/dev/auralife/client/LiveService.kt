@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
@@ -38,7 +39,7 @@ class LiveService : Service() {
             val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
             nm.createNotificationChannel(
                 NotificationChannel(CH_ALIVE, "保持连接", NotificationManager.IMPORTANCE_MIN).apply {
-                    description = "让聊天在后台也能收到消息"
+                    description = "AuraLife 后台运行状态"
                     setShowBadge(false)
                 },
             )
@@ -51,7 +52,6 @@ class LiveService : Service() {
 
         fun notifyMessage(ctx: Context, who: String, body: String) {
             val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-            ensureChannels(ctx)
             val open = PendingIntent.getActivity(
                 ctx, 0, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -100,12 +100,17 @@ class LiveService : Service() {
     override fun onCreate() {
         super.onCreate()
         ensureChannels(this)
-        startForeground(ID_ALIVE, aliveNotification("正在连接…"))
         val prefs = Prefs(this)
         if (prefs.token.isBlank()) {
-            // 已经退出登录或登录态失效：前台服务没有存在的意义，直接收掉
+            // 已经退出登录或登录态失效：前台服务没有存在的意义，直接收掉（先 startForeground 满足启动窗口）
+            startForeground(ID_ALIVE, aliveNotification("未登录"))
             stopSelf()
             return
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(ID_ALIVE, aliveNotification("正在连接…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
+        } else {
+            startForeground(ID_ALIVE, aliveNotification("正在连接…"))
         }
         // 复用进程内唯一的 AuraApi 实例，避免 Activity 与 Service 各建一个导致双读流线程
         val a = AuraApi.current() ?: AuraApi.obtain(prefs.base, prefs.token).also { it.rebuild() }
@@ -124,7 +129,7 @@ class LiveService : Service() {
                 }
                 notifyMessage(this, Live.botName.ifBlank { "AuraLife" }, body)
             }
-            setOnline(Live.online)
+            // 在线状态由 onState / onConnectFailed 回调更新，这里不重复 notify
         }
         Live.onState = { on -> setOnline(on) }
         Live.onConnectFailed = { setOnline(Live.online) }
@@ -133,12 +138,11 @@ class LiveService : Service() {
                 val why = obj.optString("reason")
                 val wish = obj.optJSONObject("wish")?.optString("text").orEmpty()
                 val urge = obj.optInt("urge", 0)
-                // 对齐 1.78.91 nudge {chatId,at,reason,wish:{id,text,tension},urge,topic}
                 val text = when (why) {
                     "alarm" -> "闹钟响了"
-                    "urge" -> if (wish.isNotBlank()) "想你了：$wish" else if (urge > 0) "想你了（冲动 $urge）" else "想你了"
+                    "urge" -> if (wish.isNotBlank()) "Ta 想和你说话：$wish" else if (urge > 0) "Ta 想和你说话（冲动 $urge）" else "Ta 想和你说话"
                     else -> wish.ifBlank {
-                        if (urge > 0) "Ta 有点按捺不住（冲动 $urge）" else "主动来找你"
+                        if (urge > 0) "Ta 想和你说话（冲动 $urge）" else "Ta 主动发来消息"
                     }
                 }
                 notifyMessage(this, Live.botName.ifBlank { "AuraLife" }, text)

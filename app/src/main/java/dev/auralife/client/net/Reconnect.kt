@@ -78,5 +78,5 @@ object Reconnect {
     }
 }
 
-/** 一次 SSE 连接被服务端正常结束（EOF / 读超时 / 主动 stop）都算需要重连的失败。 */
+/** 取票失败（服务端明确回 ok:false）：Live 据此置 ticketFailed、走「凭证获取失败」提示，与普通断线区分。 */
 class TicketException(reason: String) : java.io.IOException(reason.ifBlank { "拿不到票据" })

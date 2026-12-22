@@ -55,7 +55,7 @@ fun deepGet(root: JSONObject, path: String): Any? {
     return cur
 }
 
-// PATCH 深合并，只回写改过的字段
+// 沿路径逐层补建 JSONObject 后写入叶子值（深合并写入）
 fun deepPut(target: JSONObject, path: String, value: Any) {
     val parts = path.split('.')
     var cur = target
@@ -66,7 +66,7 @@ fun deepPut(target: JSONObject, path: String, value: Any) {
     cur.put(parts.last(), value)
 }
 
-// doc 存当前值，patch 只攒改动，保存时发 patch
+// doc 存当前值，patch 只累积改动，保存时发送 patch
 @Stable
 class CfgState(root: JSONObject) {
     var doc by mutableStateOf(root)
@@ -187,7 +187,7 @@ fun InfoRow(label: String, value: String) {
     }
 }
 
-// 本地留文本副本，避免回写跳字
+// 本地保留文本副本，避免配置回写造成光标跳动
 @Composable
 fun CfgText(
     label: String,
@@ -227,7 +227,7 @@ fun CfgText(
     }
 }
 
-// 用弹窗实现，material3 ExposedDropdown 不稳
+// 用 AlertDialog 实现：material3 的 ExposedDropdown 表现不稳定
 @Composable
 fun PickRow(label: String, value: String, options: List<Pair<String, String>>, onChange: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
@@ -262,7 +262,7 @@ fun PickRow(label: String, value: String, options: List<Pair<String, String>>, o
     }
 }
 
-// key 变化即重拉，用 tick 当 key 可手动刷新
+// key 变化即重新拉取；用 tick 当 key 可手动刷新
 @Composable
 fun <T : Any> LoadJson(key: String, loader: suspend () -> T?, content: @Composable (T) -> Unit) {
     var data by remember(key) { mutableStateOf<T?>(null) }
@@ -270,7 +270,7 @@ fun <T : Any> LoadJson(key: String, loader: suspend () -> T?, content: @Composab
     LaunchedEffect(key) {
         val r = runCatching { loader() }
         data = r.getOrNull()
-        err = if (data == null) "拉不到数据：${r.exceptionOrNull()?.message ?: "网络不对"}" else null
+        err = if (data == null) "读不到数据：${r.exceptionOrNull()?.message ?: "网络异常"}" else null
     }
     when {
         err != null -> Text(err!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)

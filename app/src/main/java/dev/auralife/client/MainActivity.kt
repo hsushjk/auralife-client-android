@@ -15,12 +15,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Article
+import androidx.compose.material.icons.automirrored.outlined.Article
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.MonitorHeart
-import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -56,7 +56,6 @@ import dev.auralife.client.ui.LogsScreen
 import dev.auralife.client.ui.MemoryScreen
 import dev.auralife.client.ui.MoodScreen
 import dev.auralife.client.ui.SettingsScreen
-import dev.auralife.client.ui.SetupScreen
 import dev.auralife.client.ui.SpaceScreen
 import dev.auralife.client.ui.ThemeMode
 import kotlinx.coroutines.Dispatchers
@@ -113,9 +112,9 @@ private val TABS = listOf(
     Tab("chat", "聊天", Icons.Outlined.ChatBubbleOutline),
     Tab("mood", "生命", Icons.Outlined.MonitorHeart),
     Tab("memory", "记忆", Icons.Outlined.AutoAwesome),
-    Tab("space", "空间", Icons.Outlined.Article),
+    Tab("space", "空间", Icons.AutoMirrored.Outlined.Article),
     Tab("settings", "设置", Icons.Outlined.Settings),
-    Tab("logs", "日志", Icons.Outlined.ReceiptLong),
+    Tab("logs", "日志", Icons.AutoMirrored.Outlined.ReceiptLong),
 )
 
 private fun ownerOnly(key: String) = key == "mood" || key == "memory" || key == "logs"
@@ -128,7 +127,6 @@ private fun AppRoot(prefs: Prefs, resume: Boolean, onThemeChange: (String) -> Un
     var screen by remember { mutableStateOf("chat") }
     var role by remember { mutableStateOf(prefs.role) }
     var subject by remember { mutableStateOf("") }
-    var needSetup by remember { mutableStateOf(false) }
     var banner by remember { mutableStateOf("") }
 
     /**
@@ -142,10 +140,9 @@ private fun AppRoot(prefs: Prefs, resume: Boolean, onThemeChange: (String) -> Un
             clearSession = {
                 prefs.token = ""
                 prefs.clearSession()
-                Backdrop.clear()
+                Backdrop.clear(ctx)
                 api = null
                 screen = "chat"
-                needSetup = false
             },
             stopLive = { Live.clear() },
             stopService = { LiveService.stop(ctx) },
@@ -168,10 +165,6 @@ private fun AppRoot(prefs: Prefs, resume: Boolean, onThemeChange: (String) -> Un
     LaunchedEffect(api) {
         val a = api ?: return@LaunchedEffect
         val st = withContext(Dispatchers.IO) { runCatching { SettingsApi.stateMe(a) }.getOrNull() }
-        if (st?.optBoolean("ok") == true && st.optBoolean("needSetup", false)) {
-            needSetup = true
-            return@LaunchedEffect
-        }
         val me = st?.optJSONObject("me")
         val r = me?.optString("role").orEmpty()
         if (r.isNotBlank()) {
@@ -197,34 +190,14 @@ private fun AppRoot(prefs: Prefs, resume: Boolean, onThemeChange: (String) -> Un
         if (banner == Reconnect.MSG_ROTATE_OTHER) banner = ""
     }
 
-    if (needSetup && api != null) {
-        SetupScreen(
-            prefs = prefs,
-            api = api!!,
-            onDone = { logged ->
-                api = AuraApi.obtain(logged.base, logged.token)
-                needSetup = false
-                Backdrop.load(ctx)
-                LiveService.start(ctx)
-            },
-            onCancel = { logout() },
-        )
-        return
-    }
-
     if (api == null) {
         ConnectScreen(
             prefs = prefs,
             onConnected = { connected ->
                 val shared = AuraApi.obtain(connected.base, connected.token)
                 api = shared
-                Backdrop.load(ctx)
+                Backdrop.load(ctx, shared)
                 LiveService.start(ctx)
-            },
-            onNeedSetup = { pending ->
-                // 服务端还没初始化：/api/state 的 needSetup=true，进入安卓端首次向导
-                api = pending
-                needSetup = true
             },
         )
         return
@@ -251,7 +224,7 @@ private fun AppRoot(prefs: Prefs, resume: Boolean, onThemeChange: (String) -> Un
             Box(Modifier.fillMaxSize().padding(inner)) {
                 when (screen) {
                     "chat" -> {
-                        LaunchedEffect(Unit) { Backdrop.load(ctx) }
+                        LaunchedEffect(Unit) { Backdrop.load(ctx, api!!) }
                         ChatScreen(
                             api!!,
                             prefs,

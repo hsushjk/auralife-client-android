@@ -187,20 +187,6 @@ class AuraApi(@Volatile var base: String, @Volatile var token: String = "") {
         return r
     }
 
-    /**
-     * 首次初始化：POST /api/setup。必须 pledge=true 且密码 >= 6 位；
-     * setup 成功不返回 token，需要再 /api/login 换正式 token。
-     */
-    fun setup(username: String, password: String, pledge: Boolean, botName: String, ownerName: String): JSONObject {
-        val body = JSONObject()
-            .put("username", username)
-            .put("password", password)
-            .put("pledge", pledge)
-        if (botName.isNotBlank()) body.put("botName", botName)
-        if (ownerName.isNotBlank()) body.put("ownerName", ownerName)
-        return call("api/setup", body)
-    }
-
     fun config(): JSONObject = call("api/config")
 
     // file=last 最新一片，file=prev&before= 上一片
@@ -304,6 +290,29 @@ class AuraApi(@Volatile var base: String, @Volatile var token: String = "") {
             client.newCall(req).execute().use { r ->
                 if (r.code == 401) fireAuthLost()
                 if (r.isSuccessful) r.body?.bytes() else null
+            }
+        }.getOrNull()
+    }
+
+    /** POST 并取回二进制响应（全量备份），返回(bytes, Content-Disposition 文件名)。 */
+    fun postBytes(path: String, body: JSONObject? = null): Pair<ByteArray, String?>? {
+        val req = Request.Builder().url(url(path))
+            .header("Authorization", "Bearer $token")
+            .post((body ?: JSONObject()).toString().toRequestBody(jsonType))
+            .build()
+        return runCatching {
+            client.newCall(req).execute().use { r ->
+                if (r.code == 401) {
+                    fireAuthLost()
+                    return@use null
+                }
+                if (!r.isSuccessful) return@use null
+                val bytes = r.body?.bytes() ?: return@use null
+                val disposition = r.header("content-disposition")
+                val name = disposition
+                    ?.let { Regex("filename=\"?([^\";]+)\"?").find(it)?.groupValues?.getOrNull(1) }
+                    ?.takeIf { it.isNotBlank() }
+                bytes to name
             }
         }.getOrNull()
     }

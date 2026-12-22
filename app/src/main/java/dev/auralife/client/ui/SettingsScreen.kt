@@ -1,5 +1,7 @@
 package dev.auralife.client.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -42,21 +44,26 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
+// 与网页端设置页分组一致：模块节 / 系统 / 数据 / AuraLife（2.0.0 起含「数据」全量备份）
 private val OWNER_GROUPS = listOf(
-    "master" to "总开关",
-    "appearance" to "外观",
-    "model" to "模型",
-    "reply" to "回复节奏",
-    "voice" to "语音（TTS）",
+    "chat" to "聊天",
+    "web" to "网页入口",
+    "tts" to "语音（TTS）",
     "stt" to "听语音（STT）",
     "imagegen" to "生图",
-    "sticker" to "表情库",
-    "history" to "聊天记录",
-    "logs" to "日志",
-    "web" to "网页入口",
+    "stickers" to "表情库",
+    "sound" to "提示音",
+    "master" to "总开关",
+    "model" to "模型",
     "guest" to "客人",
     "account" to "账号",
+    "logs" to "日志",
+    "data" to "数据",
+    "appearance" to "外观",
     "about" to "关于",
     "cache" to "本地缓存",
 )
@@ -67,6 +74,16 @@ private val GUEST_GROUPS = listOf(
     "about" to "关于",
     "cache" to "本地缓存",
 )
+
+private val SECTION_ALIASES = mapOf(
+    "voice" to "tts",
+    "sticker" to "stickers",
+    "history" to "chat",
+    "reply" to "chat",
+)
+
+// 选择保存路径期间暂存的 zip 字节；存顶层属性，Activity 重建后回调仍能消费
+private var pendingBackup: ByteArray? = null
 
 @Composable
 fun SettingsScreen(
@@ -85,20 +102,34 @@ fun SettingsScreen(
     var cacheBytes by remember { mutableStateOf(0L) }
     var saving by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
+    var backingUp by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val zip = pendingBackup ?: return@rememberLauncherForActivityResult
+        pendingBackup = null
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    ctx.contentResolver.openOutputStream(uri)?.use { it.write(zip); true } ?: false
+                }.getOrDefault(false)
+            }
+            note = if (ok) "备份已下载" else "备份保存失败"
+        }
+    }
 
     LaunchedEffect(tick) {
         loading = true
         loadErr = null
         val sRes = withContext(Dispatchers.IO) { runCatching { SettingsApi.stateMe(api) } }
-        // 拉不到也保留上一次的值：离线时仍能显示账号区、退出登录（AND-2）
+        // 读不到也保留上一次的值：离线时仍能显示账号区、退出登录
         sRes.getOrNull()?.let { st = it }
-        if (sRes.isFailure) loadErr = "拉不到状态：${sRes.exceptionOrNull()?.message ?: "网络不对"}"
+        if (sRes.isFailure) loadErr = "读不到状态：${sRes.exceptionOrNull()?.message ?: "网络异常"}"
         val role = sRes.getOrNull()?.optJSONObject("me")?.optString("role").orEmpty().ifBlank { prefs.role }
         if (role == "owner") {
             val cRes = withContext(Dispatchers.IO) { runCatching { SettingsApi.config(api) } }
             if (cRes.isSuccess) cRes.getOrNull()?.optJSONObject("config")?.let { cfg = CfgState(it) }
-            if (cRes.isFailure) loadErr = "拉不到设置：${cRes.exceptionOrNull()?.message ?: "网络不对"}"
+            if (cRes.isFailure) loadErr = "读不到设置：${cRes.exceptionOrNull()?.message ?: "网络异常"}"
         } else {
             cfg = null
         }
@@ -115,7 +146,7 @@ fun SettingsScreen(
     fun save() {
         val c = cfg ?: return
         if (c.patch.length() == 0) {
-            note = "没有改动"
+            note = "无改动"
             return
         }
         scope.launch {
@@ -123,15 +154,40 @@ fun SettingsScreen(
             val r = withContext(Dispatchers.IO) { runCatching { SettingsApi.patchConfig(api, c.patch) }.getOrNull() }
             saving = false
             val ok = r?.optBoolean("ok") == true
-            note = if (ok) "存好了" else msgOf(r)
+            note = if (ok) "已保存" else msgOf(r)
             if (ok) tick++
         }
     }
 
     fun clearCache() {
-        runCatching { File(ctx.cacheDir, "media").listFiles()?.forEach { it.delete() } }
-        cacheBytes = 0L
-        note = "媒体缓存已清空"
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { File(ctx.cacheDir, "media").listFiles()?.forEach { it.delete() } }
+            }
+            cacheBytes = 0L
+            note = "媒体缓存已清空"
+        }
+    }
+
+    fun backup() {
+        if (backingUp) return
+        backingUp = true
+        note = "正在生成备份…"
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { SettingsApi.backup(api) } }
+            backingUp = false
+            val pair = r.getOrNull()
+            if (r.isFailure || pair == null) {
+                note = "备份失败：" + (r.exceptionOrNull()?.message ?: "读不到")
+                return@launch
+            }
+            val defaultName = pair.second.orEmpty()
+                .let { Regex("filename\\*?=\"?([^\";]+)\"?").find(it)?.groupValues?.get(1) }
+                ?.takeIf { it.isNotBlank() }
+                ?: ("auralife-backup-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.CHINA).format(Date()) + ".zip")
+            pendingBackup = pair.first
+            saveBackup.launch(defaultName)
+        }
     }
 
     val onTheme: (String) -> Unit = {
@@ -141,8 +197,11 @@ fun SettingsScreen(
     }
 
     val groups = if (owner) OWNER_GROUPS else GUEST_GROUPS
-    var section by remember { mutableStateOf("master") }
-    val active = if (groups.any { it.first == section }) section else groups.first().first
+    var section by remember { mutableStateOf("chat") }
+    val active = SECTION_ALIASES[section]
+        ?.takeIf { groups.any { g -> g.first == it } }
+        ?: section.takeIf { groups.any { g -> g.first == it } }
+        ?: groups.first().first
     val c = cfg
 
     Column(Modifier.fillMaxSize()) {
@@ -202,6 +261,7 @@ fun SettingsScreen(
                         item {
                             when (active) {
                                 "appearance" -> AppearanceSection(placeholderCfg(), themeKey, onTheme, onNote = { note = it }, showBackground = false)
+                                "data" -> DataSection(false) { note = "仅主人可下载全量备份" }
                                 "account" -> AccountSection(api, prefs, me, onLogout)
                                 "about" -> AboutCard(prefs, st)
                                 else -> CacheSection(cacheBytes) { clearCache() }
@@ -220,6 +280,7 @@ fun SettingsScreen(
                                 "account" -> AccountSection(api, prefs, me, onLogout)
                                 "about" -> AboutCard(prefs, st)
                                 "cache" -> CacheSection(cacheBytes) { clearCache() }
+                                "data" -> DataSection(false) { note = "仅主人可下载全量备份" }
                                 else -> Panel("设置") {
                                     if (loading) {
                                         Row(
@@ -229,7 +290,7 @@ fun SettingsScreen(
                                         ) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) }
                                     } else {
                                         Text(
-                                            loadErr ?: "拉不到设置：网络不对",
+                                            loadErr ?: "读不到设置：网络异常",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.error,
                                         )
@@ -238,7 +299,7 @@ fun SettingsScreen(
                                 }
                             }
                         }
-                        item { Hint("服务端设置暂时拉不到；但账号、关于、本地缓存和退出登录不受影响。") }
+                        item { Hint("服务端设置暂时读不到；但账号、关于、本地缓存和退出登录不受影响。") }
                     }
                     else -> LazyColumn(
                         Modifier.fillMaxSize(),
@@ -247,19 +308,20 @@ fun SettingsScreen(
                     ) {
                         item {
                             when (active) {
+                                "chat" -> ChatSection(c)
+                                "sound" -> SoundSection(c)
                                 "master" -> MasterSection(c)
-                                "appearance" -> AppearanceSection(c, themeKey, onTheme, onNote = { note = it })
+                                "appearance" -> AppearanceSection(c, themeKey, onTheme, onNote = { note = it }, api = api)
                                 "model" -> ModelSection(api, c)
-                                "reply" -> ReplySection(c)
-                                "voice" -> VoiceSection(api, c, onNote = { note = it })
+                                "tts" -> VoiceSection(api, c, onNote = { note = it })
                                 "stt" -> SttSection(api, c)
                                 "imagegen" -> ImageGenSection(c)
-                                "sticker" -> StickerSection(api, c, onNote = { note = it })
-                                "history" -> HistorySection(c)
+                                "stickers" -> StickerSection(api, c, onNote = { note = it })
                                 "logs" -> LogsCfgSection(c)
                                 "web" -> WebSection(c)
                                 "guest" -> GuestSection(api, onNote = { note = it })
                                 "account" -> AccountSection(api, prefs, me, onLogout)
+                                "data" -> DataSection(backingUp) { backup() }
                                 "about" -> AboutCard(prefs, st)
                                 else -> CacheSection(cacheBytes) { clearCache() }
                             }

@@ -23,8 +23,8 @@ android {
         applicationId = "dev.auralife.client"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19191
-        versionName = "1.91.91"
+        versionCode = 20000
+        versionName = "2.0.0"
     }
 
     signingConfigs {

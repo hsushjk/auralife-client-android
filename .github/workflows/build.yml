@@ -1,0 +1,40 @@
+# 构建 APK：release（未签名，可用 keystore.properties 本地补签）+ debug（可直接安装）。
+# 发布参数与本地 build.cmd 同配方，CI 产物与本地产物一致。
+name: 构建客户端
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+
+jobs:
+  build:
+    name: apk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # 仓库里的 gradlew 索引为 LF；AGP 8.7 + Gradle 8.13 在 21 上验证过（本机 JDK 25 会让 wrapper 解析崩溃，CI 固定 21）
+      - name: 安装 JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: 赋予 gradlew 执行权限
+        run: chmod +x gradlew
+
+      # 先跑单测再出包：测试挂了不出产物
+      - name: 单元测试 + 构建 APK
+        run: >
+          ./gradlew :app:testDebugUnitTest :app:assembleRelease :app:assembleDebug
+          --stacktrace --console=plain
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: AuraLife-android-apk
+          path: |
+            app/build/outputs/apk/release/app-release-unsigned.apk
+            app/build/outputs/apk/debug/app-debug.apk

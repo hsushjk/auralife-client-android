@@ -26,7 +26,7 @@ object MessageStore {
         return added
     }
 
-    /** 删掉 t < droppedBefore 的本地气泡，返回删除条数。 */
+    /** 删掉 0 < t < droppedBefore 的本地气泡，返回删除条数。 */
     fun dropOlderThan(list: MutableList<Message>, droppedBefore: Long): Int {
         if (droppedBefore <= 0) return 0
         val before = list.size

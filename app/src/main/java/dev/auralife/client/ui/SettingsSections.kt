@@ -72,7 +72,7 @@ internal fun LoadJson(key: String, loader: suspend () -> JSONObject?, content: @
     LaunchedEffect(key) {
         val r = runCatching { loader() }
         j = r.getOrNull()
-        if (r.isFailure) err = r.exceptionOrNull()?.message ?: "拉不到数据"
+        if (r.isFailure) err = r.exceptionOrNull()?.message ?: "读不到数据"
     }
     when {
         err != null -> Err(err!!)
@@ -110,33 +110,76 @@ internal fun MasterSection(cfg: CfgState) {
             cfg.set("voice.asr", if (on) "dsh" else "off")
         })
         Toggle("生图", cfg.bool("imageGen.enabled", false), hint = "Ta 想画就画", onChange = { cfg.set("imageGen.enabled", it) })
-        Toggle("提示音", cfg.bool("sound.enabled", true), hint = "来消息的提示音效", onChange = { cfg.set("sound.enabled", it) })
+    }
+}
+
+@Composable
+internal fun ChatSection(cfg: CfgState) {
+    Panel("聊天") {
+        CfgText("上下文轮数", "chat.contextWindow", cfg, numeric = true)
+        CfgText("停顿几秒再回", "merge.waitSec", cfg, numeric = true, decimals = true)
+        CfgText("最多等几秒", "merge.waitTypingSec", cfg, numeric = true)
+        CfgText("保留天数", "history.keepDays", cfg, numeric = true, hint = "只删聊天原文，不影响记忆（记忆事实永久保留）")
+    }
+}
+
+@Composable
+internal fun SoundSection(cfg: CfgState) {
+    Panel("提示音") {
+        Toggle("收到消息时播放", cfg.bool("sound.onIncoming", true), onChange = { cfg.set("sound.onIncoming", it) })
+        CfgText("提示音音量", "sound.inVolume", cfg, numeric = true, decimals = true)
+        Toggle("发出消息时播放", cfg.bool("sound.onSend", false), onChange = { cfg.set("sound.onSend", it) })
+        CfgText("发送音音量", "sound.outVolume", cfg, numeric = true, decimals = true)
+    }
+}
+
+@Composable
+internal fun DataSection(backingUp: Boolean, onBackup: () -> Unit) {
+    Panel("数据") {
+        Text("全量备份包含记忆（含冷箱）、聊天记录、媒体、设置、人格、用户。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(enabled = !backingUp, onClick = onBackup) {
+            Text(if (backingUp) "正在生成备份…" else "下载全量备份")
+        }
     }
 }
 
 
 @Composable
-internal fun AppearanceSection(cfg: CfgState, theme: String, onTheme: (String) -> Unit, onNote: (String) -> Unit, showBackground: Boolean = true) {
+internal fun AppearanceSection(cfg: CfgState, theme: String, onTheme: (String) -> Unit, onNote: (String) -> Unit, api: AuraApi? = null, showBackground: Boolean = true) {
     val ctx = LocalContext.current
     Panel("外观") {
         PickRow("主题", theme, ThemeMode.entries.map { it.key to it.label }) { onTheme(it) }
+        if (cfg.str("theme.mode").isNotBlank()) {
+            PickRow("主题模式", cfg.str("theme.mode", "follow"), listOf("follow" to "跟随系统", "light" to "浅色", "dark" to "深色")) { cfg.set("theme.mode", it) }
+            CfgText("亚克力亮度", "theme.acrylic.brightness", cfg, numeric = true, decimals = true)
+        }
         Hint("仅 亚克力/毛玻璃 支持背景图")
-        if (showBackground) {
-            val file = File(ctx.filesDir, "backdrop.jpg")
+        if (showBackground && api != null) {
             EntryImageRow(
                 label = "背景图",
                 round = false,
                 note = onNote,
-                loadBytes = { file.takeIf { it.exists() && it.length() > 0 }?.readBytes() },
+                loadBytes = {
+                    withContext(Dispatchers.IO) { runCatching { SettingsApi.background(api) }.getOrNull() }
+                },
                 upload = { (b64, _) ->
-                    file.writeBytes(android.util.Base64.decode(b64, android.util.Base64.DEFAULT))
-                    Backdrop.reload(ctx)
-                    "存好了"
+                    val r = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val body = JSONObject().put("data", b64).put("mime", "image/jpeg")
+                            SettingsApi.uploadBackground(api, body)
+                        }.getOrNull()
+                    }
+                    if (r?.optBoolean("ok") == true) {
+                        Backdrop.reload(ctx, api)
+                        "背景图已保存"
+                    } else msgOf(r)
                 },
                 clear = {
-                    file.delete()
-                    Backdrop.reload(ctx)
-                    "已清除"
+                    val r = withContext(Dispatchers.IO) { runCatching { SettingsApi.uploadBackground(api, JSONObject().put("data", "")) }.getOrNull() }
+                    if (r?.optBoolean("ok") == true) {
+                        Backdrop.reload(ctx, api)
+                        "背景图已清除"
+                    } else msgOf(r)
                 },
             )
         }
@@ -166,10 +209,10 @@ private fun EntryImageRow(
             note("上传中…")
             val prepared = withContext(Dispatchers.IO) { runCatching { prepareImage(ctx, uri) }.getOrNull() }
             if (prepared == null) {
-                note("这张图读不出来")
+                note("图片读取失败")
             } else {
                 val msg = withContext(Dispatchers.IO) { runCatching { upload(prepared) }.getOrNull() }
-                note(msg ?: "没存上")
+                note(msg ?: "保存失败")
                 tick++
             }
         }
@@ -179,9 +222,12 @@ private fun EntryImageRow(
         if (uri != null) doUpload(uri)
     }
 
+    var bmp by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(bytes) {
+        bmp = withContext(Dispatchers.IO) { bytes?.let { decodeBytes(it, 320) } }
+    }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
         val shape = if (round) CircleShape else RoundedCornerShape(10.dp)
-        val bmp = bytes?.let { decodeBytes(it, 320) }
         Box(
             Modifier
                 .then(if (round) Modifier.size(56.dp) else Modifier.width(84.dp).height(56.dp))
@@ -189,8 +235,9 @@ private fun EntryImageRow(
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
             contentAlignment = Alignment.Center,
         ) {
-            if (bmp != null) {
-                Image(bmp.asImageBitmap(), null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            val shown = bmp
+            if (shown != null) {
+                Image(shown.asImageBitmap(), null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             } else {
                 Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -203,7 +250,7 @@ private fun EntryImageRow(
             TextButton(onClick = {
                 scope.launch {
                     val msg = withContext(Dispatchers.IO) { runCatching { clear() }.getOrNull() }
-                    note(msg ?: "好了")
+                    note(msg ?: "已清除")
                     tick++
                 }
             }) { Text(if (round) "用默认图标" else "清除", fontSize = 13.sp) }
@@ -288,14 +335,14 @@ internal fun VoiceSection(api: AuraApi, cfg: CfgState, onNote: (String) -> Unit)
                     withContext(Dispatchers.IO) { runCatching { SettingsApi.edgeInstalled(api) }.getOrNull() }
                 }) { j ->
                     val installed = j?.optBoolean("installed") == true
-                    InfoRow("edge-tts 状态", if (installed) "已经装好了" else "还没装")
+                    InfoRow("edge-tts 状态", if (installed) "已安装，可以直接用" else "未安装")
                     if (!installed) {
                         TextButton(onClick = {
                             scope.launch {
                                 busy = true
                                 val r = withContext(Dispatchers.IO) { runCatching { SettingsApi.edgeInstall(api) }.getOrNull() }
                                 busy = false
-                                note = if (r?.optBoolean("ok") == true) "装好了" else (r?.optString("reason").orEmpty().ifBlank { "没装上" })
+                                note = if (r?.optBoolean("ok") == true) "安装完成" else (r?.optString("reason").orEmpty().ifBlank { "安装失败" })
                                 onNote(note)
                                 edgeTick++
                             }
@@ -334,7 +381,7 @@ internal fun VoiceSection(api: AuraApi, cfg: CfgState, onNote: (String) -> Unit)
                 val r = withContext(Dispatchers.IO) { runCatching { SettingsApi.tts(api, text.trim()) }.getOrNull() }
                 busy = false
                 if (r?.optBoolean("ok") == true && r.optString("data").isNotBlank()) {
-                    note = "试听一下"
+                    note = "试听"
                     VoicePlayer.play(ctx, r.optString("data"))
                 } else {
                     note = r?.optString("reason").orEmpty().ifBlank { "合成不出来" }
@@ -429,7 +476,7 @@ internal fun StickerSection(api: AuraApi, cfg: CfgState, onNote: (String) -> Uni
                     val prepared = withContext(Dispatchers.IO) { runCatching { prepareImage(ctx, uri) }.getOrNull() } ?: continue
                     withContext(Dispatchers.IO) { runCatching { SettingsApi.uploadSticker(api, prepared.first, "") } }
                 }
-                note = "传完了"
+                note = "上传完成"
                 onNote(note)
                 tick++
             }
@@ -505,11 +552,11 @@ internal fun StickerSection(api: AuraApi, cfg: CfgState, onNote: (String) -> Uni
                         onNote(note)
                         tick++
                     }
-                }) { Text("存下") }
+                }) { Text("保存") }
             },
             dismissButton = {
                 TextButton(onClick = { confirmMd5 = md5; editing = null }) {
-                    Text("删掉", color = MaterialTheme.colorScheme.error)
+                    Text("删除", color = MaterialTheme.colorScheme.error)
                 }
             },
         )
@@ -518,31 +565,19 @@ internal fun StickerSection(api: AuraApi, cfg: CfgState, onNote: (String) -> Uni
     if (confirmMd5.isNotEmpty()) {
         AlertDialog(
             onDismissRequest = { confirmMd5 = "" },
-            title = { Text("删掉这张表情？") },
+            title = { Text("删除这张表情？") },
             confirmButton = {
                 TextButton(onClick = {
                     val md5 = confirmMd5
                     confirmMd5 = ""
                     scope.launch {
                         withContext(Dispatchers.IO) { runCatching { SettingsApi.deleteSticker(api, md5) } }
-                        note = "删掉了"
+                        note = "已删除"
                         tick++
                     }
-                }) { Text("删掉") }
+                }) { Text("删除") }
             },
-            dismissButton = { TextButton(onClick = { confirmMd5 = "" }) { Text("算了") } },
-        )
-    }
-}
-
-
-@Composable
-internal fun HistorySection(cfg: CfgState) {
-    Panel("聊天记录") {
-        CfgText("保留天数", "history.keepDays", cfg, numeric = true, hint = "聊天记录、图片、语音一起按天清理")
-        Hint(
-            "聊完（空闲 2 分钟）后按每 100 条自动切成一个文件，一个文件就是界面的一页；" +
-                "翻到顶可以点「查看更早的记录」取上一页。图片和语音单独存放，过期后服务器和浏览器缓存一起清。",
+            dismissButton = { TextButton(onClick = { confirmMd5 = "" }) { Text("取消") } },
         )
     }
 }
@@ -559,6 +594,8 @@ internal fun LogsCfgSection(cfg: CfgState) {
 @Composable
 internal fun WebSection(cfg: CfgState) {
     Panel("网页入口") {
+        CfgText("站点名称", "web.siteName", cfg)
+        CfgText("页面标题", "web.pageTitle", cfg)
         CfgText("监听地址", "web.host", cfg)
         CfgText("监听端口", "web.port", cfg, numeric = true)
     }
@@ -671,28 +708,28 @@ internal fun GuestSection(api: AuraApi, onNote: (String) -> Unit) {
                         onNote(msgOf(r))
                         tick++
                     }
-                }) { Text("存下") }
+                }) { Text("保存") }
             },
-            dismissButton = { TextButton(onClick = { resetFor = "" }) { Text("算了") } },
+            dismissButton = { TextButton(onClick = { resetFor = "" }) { Text("取消") } },
         )
     }
     if (confirm.isNotEmpty()) {
         AlertDialog(
             onDismissRequest = { confirm = "" },
-            title = { Text("删掉这个客人？") },
-            text = { Text("删掉之后对方就登不上来了，聊天、记忆、日记也会一起清掉，删了就回不来。") },
+            title = { Text("删除这个客人？") },
+            text = { Text("删除后对方将无法登录，聊天、记忆、日记也会一并清除，且不可恢复。") },
             confirmButton = {
                 TextButton(onClick = {
                     val subject = confirm
                     confirm = ""
                     scope.launch {
                         withContext(Dispatchers.IO) { runCatching { SettingsApi.deleteGuest(api, subject) } }
-                        onNote("删掉了")
+                        onNote("已删除")
                         tick++
                     }
-                }) { Text("删掉") }
+                }) { Text("删除") }
             },
-            dismissButton = { TextButton(onClick = { confirm = "" }) { Text("算了") } },
+            dismissButton = { TextButton(onClick = { confirm = "" }) { Text("取消") } },
         )
     }
 }
@@ -741,7 +778,7 @@ internal fun AccountSection(api: AuraApi, prefs: Prefs, me: JSONObject?, onLogou
             TextButton(enabled = newPw.length >= 6, onClick = {
                 scope.launch {
                     val r = withContext(Dispatchers.IO) { runCatching { SettingsApi.changePassword(api, oldPw, newPw) }.getOrNull() }
-                    note = if (r?.optBoolean("ok") == true) "密码改好了" else r?.optString("reason").orEmpty().ifBlank { "改密码失败" }
+                    note = if (r?.optBoolean("ok") == true) "密码已修改" else r?.optString("reason").orEmpty().ifBlank { "修改密码失败" }
                 }
             }) { Text("保存新密码", modifier = Modifier.padding(top = 2.dp)) }
             Hint(note)

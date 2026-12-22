@@ -34,20 +34,19 @@ import dev.auralife.client.net.Tls
 fun ConnectScreen(
     prefs: Prefs,
     onConnected: (AuraApi) -> Unit,
-    onNeedSetup: (AuraApi) -> Unit,
 ) {
     var base by remember { mutableStateOf(prefs.base) }
     var user by remember { mutableStateOf(prefs.user) }
     var pass by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf("") }
-    // Pair(主机:端口, 指纹)
+    // Pair(去协议的服务器地址（主机:端口）, 证书指纹)
     var cert by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     fun attempt() {
         val b = prefs.normalizeBase(base)
         if (b.isEmpty() || user.isBlank() || pass.isBlank()) {
-            msg = "地址、用户名、密码都要填。"
+            msg = "请填写地址、用户名和密码"
             return
         }
         busy = true
@@ -55,16 +54,6 @@ fun ConnectScreen(
         Thread {
             // 进程内单实例（Activity/Service 共用）；base 变了或刚信任过证书时 rebuild 一次
             val api = AuraApi.obtain(b, "").also { it.rebuild() }
-            // 服务端还没初始化：先看 /api/state（公开接口），needSetup 就走首次向导
-            val st = runCatching { api.state() }.getOrNull()
-            if (st?.optBoolean("ok") == true && st.optBoolean("needSetup", false)) {
-                prefs.base = b
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    busy = false
-                    onNeedSetup(api)
-                }
-                return@Thread
-            }
             val r = runCatching { api.login(user.trim(), pass) }
             val err = r.exceptionOrNull()
             val j = r.getOrNull()
@@ -77,7 +66,7 @@ fun ConnectScreen(
                 prefs.name = j.optString("name", j.optString("subject"))
                 prefs.role = j.optString("role")
             }
-            // https 登录失败通常是自签证书，抓指纹给用户确认
+            // https 登录失败通常是自签证书，捕获证书指纹交用户确认
             val fp = if (!ok && b.startsWith("https://")) Tls.captureFingerprint(api.url("api/state")) else null
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 busy = false
