@@ -25,16 +25,32 @@ jobs:
       - name: 赋予 gradlew 执行权限
         run: chmod +x gradlew
 
+      # 有签名材料时还原 keystore.properties + jks（都进 .gitignore，仓库里永远没有密钥）；
+      # secrets 不能直接进 if，经 env 转一道；没有 Secrets 时此步跳过，release 保持未签名
+      - name: 还原签名材料
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        if: env.KS_B64 != ''
+        run: |
+          echo "$KS_B64" | base64 -d > keystore/release.jks
+          printf 'storeFile=keystore/release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$KS_STORE_PASSWORD" "$KS_ALIAS" "$KS_KEY_PASSWORD" > keystore.properties
+          echo "已注入签名材料，release 将签名"
+
       # 先跑单测再出包：测试挂了不出产物
       - name: 单元测试 + 构建 APK
         run: >
           ./gradlew :app:testDebugUnitTest :app:assembleRelease :app:assembleDebug
           --stacktrace --console=plain
 
+      # 有 keystore 时产物是 app-release.apk（已签名），没有时是 app-release-unsigned.apk，glob 通吃
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
           name: AuraLife-android-apk
           path: |
-            app/build/outputs/apk/release/app-release-unsigned.apk
+            app/build/outputs/apk/release/*.apk
             app/build/outputs/apk/debug/app-debug.apk
