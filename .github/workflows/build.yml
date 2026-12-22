@@ -35,6 +35,7 @@ jobs:
           KS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         if: env.KS_B64 != ''
         run: |
+          mkdir -p keystore
           echo "$KS_B64" | base64 -d > keystore/release.jks
           printf 'storeFile=keystore/release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
             "$KS_STORE_PASSWORD" "$KS_ALIAS" "$KS_KEY_PASSWORD" > keystore.properties
