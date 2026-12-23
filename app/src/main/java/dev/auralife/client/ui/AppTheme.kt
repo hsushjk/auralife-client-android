@@ -22,8 +22,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.auralife.client.net.AuraApi
-import dev.auralife.client.net.SettingsApi
+import dev.auralife.client.data.Prefs
 import dev.auralife.client.net.decodeBytes
 
 enum class ThemeMode(val key: String, val label: String) {
@@ -38,50 +37,57 @@ enum class ThemeMode(val key: String, val label: String) {
     }
 }
 
+// 背景图是客户端本地资产（独立于服务端）：单张 filesDir/backdrop.jpg，设置页上传/清除。
+// 填充方式与遮罩深浅同样只存本地，横竖屏切换时按设置适配，不跟网页端互通。
 object Backdrop {
+    enum class Fit(val key: String, val label: String) {
+        Crop("crop", "铺满裁切"),
+        Fit("fit", "完整显示"),
+        Soft("soft", "柔焦铺底");
+
+        companion object {
+            fun of(key: String?): Fit = entries.firstOrNull { it.key == key } ?: Crop
+        }
+    }
+
     var bmp by mutableStateOf<Bitmap?>(null)
         private set
+    var fit by mutableStateOf(Fit.Crop)
+        private set
+    var shade by mutableStateOf(60)
+        private set
     @Volatile private var loading = false
-    @Volatile private var fetched = false
 
-    fun load(ctx: Context, api: AuraApi? = null) {
-        if (bmp != null || loading || fetched) return
+    // 从本地 Prefs 读外观旋钮：只动状态、不重读图片文件
+    fun configure(ctx: Context) {
+        val p = Prefs(ctx)
+        fit = Fit.of(p.backdropFit)
+        shade = p.backdropShade
+    }
+
+    fun load(ctx: Context) {
+        configure(ctx)
+        if (bmp != null || loading) return
         loading = true
         Thread {
             runCatching {
                 val f = java.io.File(ctx.filesDir, "backdrop.jpg")
-                // 本地缓存先上屏（离线/未登录也能用）
-                val cached = f.takeIf { it.exists() && it.length() > 0 }?.readBytes()?.let { decodeBytes(it, 1440) }
-                if (cached != null) bmp = cached
-                // 服务端是权威来源（2.0.0 起与网页端同步）：有图落缓存并刷新，已清空则删缓存回兜底
-                if (api != null) {
-                    fetched = true
-                    val bytes = runCatching { SettingsApi.background(api) }.getOrNull()
-                    if (bytes != null) {
-                        val b = decodeBytes(bytes, 1440)
-                        if (b != null) {
-                            f.writeBytes(bytes)
-                            bmp = b
-                        }
-                    } else {
-                        f.delete()
-                        bmp = null
-                    }
-                }
+                if (f.exists() && f.length() > 0) decodeBytes(f.readBytes(), 1440)?.let { bmp = it }
             }
             loading = false
         }.apply { isDaemon = true }.start()
     }
 
-    fun reload(ctx: Context, api: AuraApi? = null) {
-        clear(ctx)
-        load(ctx, api)
+    // 上传后刷内存：不清文件（刚写好），置空 bmp 让 load 重新读盘
+    fun refresh(ctx: Context) {
+        bmp = null
+        loading = false
+        load(ctx)
     }
 
     fun clear(ctx: Context) {
         bmp = null
         loading = false
-        fetched = false
         runCatching { java.io.File(ctx.filesDir, "backdrop.jpg").delete() }
     }
 }
@@ -106,19 +112,39 @@ fun AppTheme(mode: ThemeMode, content: @Composable () -> Unit) {
     }
     MaterialTheme(colorScheme = scheme) {
         // content() 只能在此调用一次，否则切主题会重置 remember 状态
-        val blurRadius: Dp = if (mode == ThemeMode.Frosted) 28.dp else 10.dp
+        val baseBlur: Dp = if (mode == ThemeMode.Frosted) 28.dp else 10.dp
         val image = Backdrop.bmp
+        val fit = Backdrop.fit
+        val blur = if (fit == Backdrop.Fit.Soft) baseBlur + 18.dp else baseBlur
+        // 遮罩深浅 0~100：0 最透，100 最遮；保证正文始终可读
+        val shade = (Backdrop.shade / 100f).coerceIn(0f, 1f) * 0.85f
         Box(Modifier.fillMaxSize()) {
             if (!translucent) {
                 Box(Modifier.fillMaxSize().background(scheme.background))
             } else {
                 if (image != null) {
-                    Image(
-                        bitmap = image.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().blur(blurRadius),
-                    )
+                    if (fit == Backdrop.Fit.Fit) {
+                        // 完整显示：底下先铺一层同图模糊放大，避免横竖屏比例差留下黑边
+                        Image(
+                            bitmap = image.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize().blur(baseBlur + 12.dp),
+                        )
+                        Image(
+                            bitmap = image.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize().blur(if (mode == ThemeMode.Frosted) 12.dp else 4.dp),
+                        )
+                    } else {
+                        Image(
+                            bitmap = image.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize().blur(blur),
+                        )
+                    }
                 } else {
                     Box(
                         Modifier.fillMaxSize().background(
@@ -128,7 +154,7 @@ fun AppTheme(mode: ThemeMode, content: @Composable () -> Unit) {
                         ),
                     )
                 }
-                Box(Modifier.fillMaxSize().background(Color(if (mode == ThemeMode.Frosted) 0x66070A0E else 0x99070A0E)))
+                Box(Modifier.fillMaxSize().background(Color(0x070A0E).copy(alpha = shade)))
             }
             content()
         }

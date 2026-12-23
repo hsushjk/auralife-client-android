@@ -25,6 +25,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,6 +61,7 @@ private val OWNER_GROUPS = listOf(
     "master" to "总开关",
     "model" to "模型",
     "guest" to "客人",
+    "announcement" to "云公告",
     "account" to "账号",
     "logs" to "日志",
     "data" to "数据",
@@ -195,6 +197,27 @@ fun SettingsScreen(
         prefs.theme = it
         onThemeChange(it)
     }
+    val backdropFitState = remember { mutableStateOf(prefs.backdropFit) }
+    val onBackdropFit: (String) -> Unit = {
+        prefs.backdropFit = it
+        backdropFitState.value = it
+    }
+    val backdropShadeState = remember { mutableIntStateOf(prefs.backdropShade) }
+    val onBackdropShade: (Int) -> Unit = {
+        prefs.backdropShade = it
+        backdropShadeState.value = it
+    }
+    val appearance = @Composable {
+        AppearanceSection(
+            themeKey,
+            onTheme,
+            onNote = { note = it },
+            backdropFitState.value,
+            onBackdropFit,
+            backdropShadeState.value,
+            onBackdropShade,
+        )
+    }
 
     val groups = if (owner) OWNER_GROUPS else GUEST_GROUPS
     var section by remember { mutableStateOf("chat") }
@@ -260,7 +283,7 @@ fun SettingsScreen(
                     ) {
                         item {
                             when (active) {
-                                "appearance" -> AppearanceSection(placeholderCfg(), themeKey, onTheme, onNote = { note = it }, showBackground = false)
+                                "appearance" -> appearance()
                                 "data" -> DataSection(false) { note = "仅主人可下载全量备份" }
                                 "account" -> AccountSection(api, prefs, me, onLogout)
                                 "about" -> AboutCard(prefs, st)
@@ -280,7 +303,7 @@ fun SettingsScreen(
                                 "account" -> AccountSection(api, prefs, me, onLogout)
                                 "about" -> AboutCard(prefs, st)
                                 "cache" -> CacheSection(cacheBytes) { clearCache() }
-                                "data" -> DataSection(false) { note = "仅主人可下载全量备份" }
+                                "appearance" -> appearance()
                                 else -> Panel("设置") {
                                     if (loading) {
                                         Row(
@@ -311,7 +334,7 @@ fun SettingsScreen(
                                 "chat" -> ChatSection(c)
                                 "sound" -> SoundSection(c)
                                 "master" -> MasterSection(c)
-                                "appearance" -> AppearanceSection(c, themeKey, onTheme, onNote = { note = it }, api = api)
+                                "appearance" -> appearance()
                                 "model" -> ModelSection(api, c)
                                 "tts" -> VoiceSection(api, c, onNote = { note = it })
                                 "stt" -> SttSection(api, c)
@@ -319,6 +342,7 @@ fun SettingsScreen(
                                 "stickers" -> StickerSection(api, c, onNote = { note = it })
                                 "logs" -> LogsCfgSection(c)
                                 "web" -> WebSection(c)
+                                "announcement" -> AnnouncementSection(api, c, onNote = { note = it })
                                 "guest" -> GuestSection(api, onNote = { note = it })
                                 "account" -> AccountSection(api, prefs, me, onLogout)
                                 "data" -> DataSection(backingUp) { backup() }

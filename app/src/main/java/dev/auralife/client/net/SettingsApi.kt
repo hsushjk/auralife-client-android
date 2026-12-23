@@ -96,12 +96,6 @@ object SettingsApi {
 
     fun avatarBytes(api: AuraApi): ByteArray? = api.fetchBytes("api/avatar")
 
-    // 背景图返回原始图片字节（2.0.0 与网页端同步）；无图时服务端回 {ok:false} JSON，用首字节区分
-    fun background(api: AuraApi): ByteArray? =
-        api.fetchBytes("api/background")?.takeIf { it.isNotEmpty() && it[0] != '{'.code.toByte() }
-
-    fun uploadBackground(api: AuraApi, body: JSONObject): JSONObject = api.call("api/background", body)
-
     // 返回 {ok, engine, mime, data(base64)}
     fun tts(api: AuraApi, text: String): JSONObject =
         api.call("api/voice/test", JSONObject().put("text", text))
@@ -110,4 +104,11 @@ object SettingsApi {
 
     // POST 安装 edge-tts，空 JSON 体
     fun edgeInstall(api: AuraApi): JSONObject = api.call("api/voice/edge", JSONObject())
+
+    // 云公告：拉取/去重都在服务端，端上只读 + 确认（任一端确认过，其它端不再弹）
+    fun announcement(api: AuraApi): JSONObject = api.call("api/announcement")
+
+    fun announcementAck(api: AuraApi): JSONObject = api.call("api/announcement/ack", JSONObject())
+
+    fun announcementCheck(api: AuraApi): JSONObject = api.call("api/announcement/check", JSONObject())
 }

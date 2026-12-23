@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
@@ -78,6 +80,8 @@ class MainActivity : ComponentActivity() {
         // 先标记前台，避免 Service 刚启动时的首次重连被当成后台（10s×3）处理
         Live.appForeground = true
         if (resume) LiveService.start(this)
+        // 背景图纯本地：启动即读；没设时 AppTheme 用渐变兜底
+        Backdrop.load(this)
         setContent {
             var themeKey by remember { mutableStateOf(prefs.theme) }
             AppTheme(ThemeMode.of(themeKey)) {
@@ -140,7 +144,6 @@ private fun AppRoot(prefs: Prefs, resume: Boolean, onThemeChange: (String) -> Un
             clearSession = {
                 prefs.token = ""
                 prefs.clearSession()
-                Backdrop.clear(ctx)
                 api = null
                 screen = "chat"
             },
@@ -194,9 +197,7 @@ private fun AppRoot(prefs: Prefs, resume: Boolean, onThemeChange: (String) -> Un
         ConnectScreen(
             prefs = prefs,
             onConnected = { connected ->
-                val shared = AuraApi.obtain(connected.base, connected.token)
-                api = shared
-                Backdrop.load(ctx, shared)
+                api = AuraApi.obtain(connected.base, connected.token)
                 LiveService.start(ctx)
             },
         )
@@ -223,13 +224,10 @@ private fun AppRoot(prefs: Prefs, resume: Boolean, onThemeChange: (String) -> Un
         ) { inner ->
             Box(Modifier.fillMaxSize().padding(inner)) {
                 when (screen) {
-                    "chat" -> {
-                        LaunchedEffect(Unit) { Backdrop.load(ctx, api!!) }
-                        ChatScreen(
-                            api!!,
-                            prefs,
-                        )
-                    }
+                    "chat" -> ChatScreen(
+                        api!!,
+                        prefs,
+                    )
                     "space" -> SpaceScreen(api!!, owner = owner, subject = subject)
                     "mood" -> MoodScreen(api!!, owner = owner)
                     "memory" -> MemoryScreen(api!!)
@@ -255,6 +253,23 @@ private fun AppRoot(prefs: Prefs, resume: Boolean, onThemeChange: (String) -> Un
             ) {
                 Text(banner, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
             }
+        }
+        Live.announcement?.let { ann ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { Live.ackAnnouncement() },
+                title = {
+                    Text("公告 v${ann.version} · ${ann.title}")
+                },
+                text = {
+                    Text(
+                        ann.body + (if (ann.date.isNotBlank()) "\n\n${ann.date}" else ""),
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                    )
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = { Live.ackAnnouncement() }) { Text("知道了") }
+                },
+            )
         }
     }
 }

@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.auralife.client.data.Prefs
 import dev.auralife.client.net.AuraApi
+import dev.auralife.client.net.Live
 import dev.auralife.client.net.SettingsApi
 import dev.auralife.client.net.VoicePlayer
 import dev.auralife.client.net.decodeBytes
@@ -53,6 +54,7 @@ import dev.auralife.client.net.prepareImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -143,46 +145,134 @@ internal fun DataSection(backingUp: Boolean, onBackup: () -> Unit) {
     }
 }
 
-
 @Composable
-internal fun AppearanceSection(cfg: CfgState, theme: String, onTheme: (String) -> Unit, onNote: (String) -> Unit, api: AuraApi? = null, showBackground: Boolean = true) {
+internal fun AnnouncementSection(api: AuraApi, cfg: CfgState, onNote: (String) -> Unit) {
+    var tick by remember { mutableStateOf(0) }
+    var checking by remember { mutableStateOf(false) }
+    var state by remember { mutableStateOf<JSONObject?>(null) }
+    var note by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(tick) {
+        state = withContext(Dispatchers.IO) { runCatching { SettingsApi.announcement(api) }.getOrNull() }
+    }
+
+    Panel("云公告") {
+        Toggle(
+            "启用",
+            cfg.bool("announcement.enabled", true),
+            hint = "关闭后插件不再请求任何公告源，三端也不弹窗",
+        ) { cfg.set("announcement.enabled", it) }
+        CfgText(
+            "镜像站",
+            "announcement.mirror",
+            cfg,
+            hint = "GitHub 访问不便时的加速地址；留空 = 直连。保存后下一次拉取生效",
+        )
+        val s = state
+        val enabled = s?.optBoolean("enabled", true) ?: true
+        val ann = s?.optJSONObject("announcement")
+        val line = when {
+            s == null -> "查不到"
+            !enabled -> "已停用"
+            ann == null -> "还没拉到公告"
+            else -> "当前 v${ann.optInt("version")}「${ann.optString("title").ifBlank { "公告" }}」" +
+                (if (s.optBoolean("fresh")) "（还没看过）" else "")
+        }
+        InfoRow("状态", line)
+        val err = s?.optString("error").orEmpty()
+        if (err.isNotBlank()) Hint("上次拉取失败：$err")
+        TextButton(enabled = !checking, onClick = {
+            scope.launch {
+                checking = true
+                note = "正在检查…"
+                val r = withContext(Dispatchers.IO) { runCatching { SettingsApi.announcementCheck(api) }.getOrNull() }
+                checking = false
+                if (r?.optBoolean("ok") != true) {
+                    note = msgOf(r)
+                } else {
+                    note = if (r.optBoolean("changed")) "有新公告：" + (r.optJSONObject("announcement")?.optString("title").orEmpty()) else "已是最新"
+                    val cur = r.optJSONObject("current")
+                    val a = cur?.optJSONObject("announcement")
+                    if (cur != null && cur.optBoolean("fresh") && a != null) Live.showAnnouncement(a)
+                }
+                onNote(note)
+                tick++
+            }
+        }) { Text(if (checking) "检查中…" else "立即检查", fontSize = 13.sp) }
+        Hint(note)
+        Hint("公告由服务端统一拉取并按版本号去重：任一端看过一次，其它端就不再弹。")
+    }
+}
+
+
+// 外观全本地：主题、背景图与填充/遮罩旋钮只存 Prefs/filesDir，均不与服务端同步（客户端独立）。
+@Composable
+internal fun AppearanceSection(
+    theme: String,
+    onTheme: (String) -> Unit,
+    onNote: (String) -> Unit,
+    backdropFit: String,
+    onBackdropFit: (String) -> Unit,
+    backdropShade: Int,
+    onBackdropShade: (Int) -> Unit,
+) {
     val ctx = LocalContext.current
     Panel("外观") {
         PickRow("主题", theme, ThemeMode.entries.map { it.key to it.label }) { onTheme(it) }
-        if (cfg.str("theme.mode").isNotBlank()) {
-            PickRow("主题模式", cfg.str("theme.mode", "follow"), listOf("follow" to "跟随系统", "light" to "浅色", "dark" to "深色")) { cfg.set("theme.mode", it) }
-            CfgText("亚克力亮度", "theme.acrylic.brightness", cfg, numeric = true, decimals = true)
+        Hint("仅 亚克力/毛玻璃 支持背景图；主题与背景图只保存在本机，不与服务端同步")
+        if (ThemeMode.of(theme) == ThemeMode.Acrylic || ThemeMode.of(theme) == ThemeMode.Frosted) {
+            PickRow("背景填充", backdropFit, Backdrop.Fit.entries.map { it.key to it.label }) { v ->
+                onBackdropFit(v)
+                Backdrop.configure(ctx)
+            }
+            ShadeRow("遮罩深浅", backdropShade) { v ->
+                onBackdropShade(v)
+                Backdrop.configure(ctx)
+            }
         }
-        Hint("仅 亚克力/毛玻璃 支持背景图")
-        if (showBackground && api != null) {
-            EntryImageRow(
-                label = "背景图",
-                round = false,
-                note = onNote,
-                loadBytes = {
-                    withContext(Dispatchers.IO) { runCatching { SettingsApi.background(api) }.getOrNull() }
-                },
-                upload = { (b64, _) ->
-                    val r = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val body = JSONObject().put("data", b64).put("mime", "image/jpeg")
-                            SettingsApi.uploadBackground(api, body)
-                        }.getOrNull()
-                    }
-                    if (r?.optBoolean("ok") == true) {
-                        Backdrop.reload(ctx, api)
-                        "背景图已保存"
-                    } else msgOf(r)
-                },
-                clear = {
-                    val r = withContext(Dispatchers.IO) { runCatching { SettingsApi.uploadBackground(api, JSONObject().put("data", "")) }.getOrNull() }
-                    if (r?.optBoolean("ok") == true) {
-                        Backdrop.reload(ctx, api)
-                        "背景图已清除"
-                    } else msgOf(r)
-                },
-            )
-        }
+        EntryImageRow(
+            label = "背景图",
+            round = false,
+            note = onNote,
+            loadBytes = {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val f = File(ctx.filesDir, "backdrop.jpg")
+                        if (f.exists() && f.length() > 0) f.readBytes() else null
+                    }.getOrNull()
+                }
+            },
+            upload = { (b64, _) ->
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        File(ctx.filesDir, "backdrop.jpg").writeBytes(android.util.Base64.decode(b64, android.util.Base64.DEFAULT))
+                        Backdrop.refresh(ctx)
+                        true
+                    }.getOrDefault(false)
+                }
+                if (ok) "背景图已保存" else "背景图保存失败"
+            },
+            clear = {
+                withContext(Dispatchers.IO) { runCatching { Backdrop.clear(ctx) } }
+                "背景图已清除"
+            },
+        )
+    }
+}
+
+@Composable
+private fun ShadeRow(label: String, value: Int, onChange: (Int) -> Unit) {
+    var v by remember(value) { mutableStateOf(value) }
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        Text("$label：$v%", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        androidx.compose.material3.Slider(
+            value = v.toFloat(),
+            onValueChange = { v = it.roundToInt(); onChange(v) },
+            valueRange = 0f..100f,
+            steps = 9,
+        )
+        Hint("越大越遮、正文越清晰；背景图太花时调高")
     }
 }
 

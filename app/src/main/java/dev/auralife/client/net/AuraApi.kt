@@ -89,6 +89,7 @@ class StreamListener(
     val onRotate: (JSONObject) -> Unit = {},
     val onNudge: (JSONObject) -> Unit = {},
     val onAzone: (JSONObject) -> Unit = {},
+    val onAnnouncement: (JSONObject) -> Unit = {},
 )
 
 class AuraApi(@Volatile var base: String, @Volatile var token: String = "") {
@@ -439,6 +440,7 @@ class AuraApi(@Volatile var base: String, @Volatile var token: String = "") {
                 "rotate" -> listener.onRotate(root)
                 "nudge" -> listener.onNudge(root)
                 "azone" -> listener.onAzone(root)
+                "announcement" -> listener.onAnnouncement(root)
                 // 未知事件（1.78.91 以后可能新增）记日志，便于跟进，不当作错误
                 else -> Log.w("aurachat", "未知 SSE 事件类型: $type")
             }

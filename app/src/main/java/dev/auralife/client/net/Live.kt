@@ -25,6 +25,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 object Live {
     data class Notice(val seq: Int, val text: String)
 
+    /** 云公告：服务端按版本号去重，任一端确认过其它端就不再弹。 */
+    data class Announcement(val version: Int, val title: String, val body: String, val date: String)
+
     val messages = mutableStateListOf<Message>()
     var online by mutableStateOf(false)
     var typing by mutableStateOf(false)
@@ -46,6 +49,9 @@ object Live {
     var rotateAt by mutableStateOf(0L)
     // azone：空间页据此重拉
     var azoneSeq by mutableStateOf(0)
+    // 待弹的云公告；null = 没有（或已确认）
+    var announcement by mutableStateOf<Announcement?>(null)
+    private var annShownVersion = 0
 
     // 后台重连 3 次都失败：进入「连接失败」，停止自动重试；
     // 由网络恢复 / 回到 App / 手动点「重试」重新触发。
@@ -193,6 +199,8 @@ object Live {
             rotateSeq = 0
             rotateAt = 0L
             azoneSeq = 0
+            announcement = null
+            annShownVersion = 0
             notice = Notice(notice.seq + 1, "")
         }
     }
@@ -207,6 +215,12 @@ object Live {
             if (!running) return
             policy.setForeground(true)
             if (!online || connectFailed) wakeForReconnectLocked("foreground")
+            // 回前台兜底检查一次云公告：后台期间 SSE 可能已断且错过广播
+            val a = api
+            if (a != null) {
+                val g = gen
+                Thread { checkAnnouncement(g, a) }.apply { isDaemon = true }.start()
+            }
         }
     }
 
@@ -352,6 +366,37 @@ object Live {
         }
     }
 
+    // 连上或回前台时兜底拉一次：服务端可能刚拉到、或 SSE 推送时不在线
+    private fun checkAnnouncement(g: Int, api: AuraApi) {
+        val r = runCatching { SettingsApi.announcement(api) }.getOrNull() ?: return
+        if (r.optBoolean("ok") != true || !r.optBoolean("fresh")) return
+        val a = r.optJSONObject("announcement") ?: return
+        ui.post { if (active(g)) showAnnouncement(a) }
+    }
+
+    /** 只有比上次弹过的版本更高才弹：SSE 广播和 GET 兜底可能同时到。调用方须在主线程。 */
+    fun showAnnouncement(o: JSONObject) {
+        val ann = Announcement(
+            version = o.optInt("version", 0),
+            title = o.optString("title").ifBlank { "公告" },
+            body = o.optString("body"),
+            date = o.optString("date"),
+        )
+        if (ann.body.isBlank()) return
+        if (ann.version <= annShownVersion) return
+        annShownVersion = ann.version
+        announcement = ann
+    }
+
+    /** 弹窗点「知道了」：告诉服务端已读，然后收起（其它端就不弹了）。 */
+    fun ackAnnouncement() {
+        val cur = announcement ?: return
+        val a = api
+        announcement = null
+        if (a == null) return
+        Thread { runCatching { SettingsApi.announcementAck(a) } }.apply { isDaemon = true }.start()
+    }
+
     private fun connect(g: Int, api: AuraApi) {
         var wasOnline = false
         while (active(g)) {
@@ -375,6 +420,7 @@ object Live {
                             Thread {
                                 refreshIdentity(g, api)
                                 loadLast(g, api)
+                                checkAnnouncement(g, api)
                             }.apply { isDaemon = true }.start()
                         },
                         onData = { lastDataAt = System.currentTimeMillis() },
@@ -431,6 +477,11 @@ object Live {
                             if (acceptChat(root.optString("chatId"))) {
                                 ui.post { if (active(g)) azoneSeq++ }
                                 runCatching { onAzone?.invoke(root) }
+                            }
+                        },
+                        onAnnouncement = { root ->
+                            if (root.optBoolean("fresh") && root.optJSONObject("announcement") != null) {
+                                ui.post { if (active(g)) showAnnouncement(root.optJSONObject("announcement")!!) }
                             }
                         },
                     ),

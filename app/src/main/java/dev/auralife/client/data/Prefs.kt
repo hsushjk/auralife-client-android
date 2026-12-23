@@ -30,6 +30,15 @@ class Prefs(ctx: Context) {
         get() = sp.getString("theme", "follow") ?: "follow"
         set(v) = sp.edit { putString("theme", v) }
 
+    // 本地外观：背景图填充方式与遮罩深浅（0~100，越大越遮），独立于服务端配置
+    var backdropFit: String
+        get() = sp.getString("backdropFit", "crop") ?: "crop"
+        set(v) = sp.edit { putString("backdropFit", v) }
+
+    var backdropShade: Int
+        get() = sp.getInt("backdropShade", 60).coerceIn(0, 100)
+        set(v) = sp.edit { putInt("backdropShade", v.coerceIn(0, 100)) }
+
     var draft: String
         get() = sp.getString("draft", "") ?: ""
         set(v) = sp.edit { putString("draft", v) }
