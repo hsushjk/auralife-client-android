@@ -8,6 +8,10 @@ on:
     branches: [ main ]
     tags: [ 'v*' ]
 
+# 推 tag 时需要写权限创建 Release（GITHUB_TOKEN 默认可能只读）
+permissions:
+  contents: write
+
 jobs:
   build:
     name: apk
@@ -55,3 +59,19 @@ jobs:
           path: |
             app/build/outputs/apk/release/*.apk
             app/build/outputs/apk/debug/app-debug.apk
+
+      # 推 tag 时把产物发布到 Releases：文件名带版本号，release/debug 各一份
+      - name: 发布到 Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          for f in app/build/outputs/apk/release/*.apk app/build/outputs/apk/debug/app-debug.apk; do
+            [ -e "$f" ] || continue
+            kind=release; case "$f" in *debug*) kind=debug;; esac
+            cp "$f" "AuraLife-${VER}-android-${kind}.apk"
+          done
+          gh release create "$GITHUB_REF_NAME" AuraLife-*-android-*.apk \
+            --title "AuraLife ${GITHUB_REF_NAME}" \
+            --notes "Android 客户端 ${GITHUB_REF_NAME}：release 版若未签名需用本地 keystore 补签后安装；debug 版可直接安装。"
