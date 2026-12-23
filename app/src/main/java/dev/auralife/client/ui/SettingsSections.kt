@@ -200,6 +200,14 @@ internal fun AnnouncementSection(api: AuraApi, cfg: CfgState, onNote: (String) -
                 tick++
             }
         }) { Text(if (checking) "检查中…" else "立即检查", fontSize = 13.sp) }
+        TextButton(onClick = {
+            scope.launch {
+                val r = withContext(Dispatchers.IO) { runCatching { SettingsApi.announcement(api) }.getOrNull() }
+                val a = r?.optJSONObject("announcement")
+                if (a != null) Live.showAnnouncement(a, force = true)
+                else { note = "现在没有公告"; onNote(note) }
+            }
+        }) { Text("再次查看当前公告", fontSize = 13.sp) }
         Hint(note)
         Hint("公告由服务端统一拉取并按版本号去重：任一端看过一次，其它端就不再弹。")
     }

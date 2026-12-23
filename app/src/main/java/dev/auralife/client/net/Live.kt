@@ -374,8 +374,8 @@ object Live {
         ui.post { if (active(g)) showAnnouncement(a) }
     }
 
-    /** 只有比上次弹过的版本更高才弹：SSE 广播和 GET 兜底可能同时到。调用方须在主线程。 */
-    fun showAnnouncement(o: JSONObject) {
+    /** 只有比上次弹过的版本更高才弹：SSE 广播和 GET 兜底可能同时到。force=true 用于设置页「再次查看」。调用方须在主线程。 */
+    fun showAnnouncement(o: JSONObject, force: Boolean = false) {
         val ann = Announcement(
             version = o.optInt("version", 0),
             title = o.optString("title").ifBlank { "公告" },
@@ -383,7 +383,7 @@ object Live {
             date = o.optString("date"),
         )
         if (ann.body.isBlank()) return
-        if (ann.version <= annShownVersion) return
+        if (!force && ann.version <= annShownVersion) return
         annShownVersion = ann.version
         announcement = ann
     }
